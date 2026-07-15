@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en" data-theme="ssm">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A beginner-first, end-to-end visual guide to Mamba: Linear-Time Sequence Modeling with Selective State Spaces.">
+  <meta property="og:title" content="Mamba — Paper 10 Explained">
+  <meta property="og:description" content="Intuition, visual mechanism, math, worked example, implementation notes, interview prep, and quiz.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://darshfatwani.github.io/paper-10-mamba/">
+  <meta property="og:image" content="https://darshfatwani.github.io/paper-10-mamba/og.jpg">
+  <link rel="canonical" href="https://darshfatwani.github.io/paper-10-mamba/">
+  <title>Mamba · Paper 10 Explained</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
+  <div class="reading-line" aria-hidden="true"><span id="reading-progress"></span></div>
+  <header class="site-header">
+    <a class="brand" href="#top" aria-label="Paper explained home">
+      <span class="brand-mark">P/10</span>
+      <span>Paper, decoded.</span>
+    </a>
+    <nav class="desktop-nav" aria-label="Lesson sections">
+      <a href="#intuition">Intuition</a>
+      <a href="#visual">Visual</a>
+      <a href="#math">Math</a>
+      <a href="#paper">Paper guide</a>
+      <a href="#interview">Interview</a>
+    </nav>
+    <a class="header-link" href="https://arxiv.org/abs/2312.00752" target="_blank" rel="noreferrer">Original paper ↗</a>
+  </header>
+
+  <main id="lesson">
+    <section class="hero" id="top">
+      <div class="hero-copy reveal">
+        <div class="meta-row">
+          <span class="pill">Paper 10 / 27</span>
+          <span>State-Space Models</span>
+          <span>2023</span>
+        </div>
+        <p class="kicker">ZERO → INTUITION → MATH → IMPLEMENTATION</p>
+        <h1>Mamba: Linear-Time Sequence Modeling with Selective State Spaces</h1>
+        <p class="hero-summary">Mamba makes SSM dynamics input-dependent so the model can selectively remember or ignore tokens, then uses a fused hardware-aware scan to keep sequence cost linear.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="#problem">Start the lesson</a>
+          <a class="button button-secondary" href="https://arxiv.org/pdf/2312.00752" target="_blank" rel="noreferrer">Open paper PDF ↗</a>
+        </div>
+      </div>
+      <aside class="paper-ticket reveal" aria-label="Paper overview">
+        <div class="ticket-top"><span>READING PASS</span><strong>10</strong></div>
+        <div class="ticket-center">
+          <p>Mamba</p>
+          <div class="ticket-code" aria-hidden="true"><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i></div>
+        </div>
+        <dl>
+          <div><dt>Authors</dt><dd>Albert Gu and Tri Dao</dd></div>
+          <div><dt>Level</dt><dd>Advanced</dd></div>
+          <div><dt>Time</dt><dd>95 min</dd></div>
+          <div><dt>arXiv</dt><dd>2312.00752</dd></div>
+        </dl>
+      </aside>
+    </section>
+
+    <section class="lesson-strip" aria-label="Lesson path">
+      <span><b>01</b>Problem</span>
+<span><b>02</b>Intuition</span>
+<span><b>03</b>Mechanism</span>
+<span><b>04</b>Math</span>
+<span><b>05</b>Example</span>
+<span><b>06</b>Build</span>
+<span><b>07</b>Read</span>
+<span><b>08</b>Recall</span>
+<span><b>09</b>Interview</span>
+<span><b>10</b>Quiz</span>
+    </section>
+
+    <section class="content-section" id="prerequisites" data-section="prerequisites">
+      
+  <div class="section-head">
+    <p class="eyebrow">Before you begin</p>
+    <h2>Three ideas to know first</h2>
+    <p class="section-lede">Do not worry if these are fuzzy. Use them as a checklist, then return after the lesson.</p>
+  </div>
+      <div class="prereq-grid"><article><span>01</span><p>Linear state-space models</p></article>
+<article><span>02</span><p>S4/S5 discretization and scan</p></article>
+<article><span>03</span><p>GPU memory hierarchy</p></article></div>
+      <button class="complete-button" type="button" data-complete="prerequisites">Mark section complete</button>
+    </section>
+
+    <section class="content-section split-section" id="problem" data-section="problem">
+      <div>
+  <div class="section-head">
+    <p class="eyebrow">01 · The problem</p>
+    <h2>Why did this paper need to exist?</h2>
+    
+  </div></div>
+      <div class="big-list"><article class="reveal"><span>01</span><p>Time-invariant SSMs compress every input with the same fixed dynamics, making content-based tasks such as copying a chosen token or ignoring distractors difficult.</p></article>
+<article class="reveal"><span>02</span><p>Attention selects information based on content but has quadratic sequence interactions and a growing KV cache.</p></article>
+<article class="reveal"><span>03</span><p>Input-dependent state parameters destroy the fixed convolution kernel used by S4, so a new efficient recurrent schedule is required.</p></article></div>
+      <button class="complete-button" type="button" data-complete="problem">Mark section complete</button>
+    </section>
+
+    <section class="content-section" id="intuition" data-section="intuition">
+      
+  <div class="section-head">
+    <p class="eyebrow">02 · Intuition</p>
+    <h2>Build the mental model before the equations</h2>
+    <p class="section-lede">If you can retell these ideas in your own words, the derivation will feel much lighter.</p>
+  </div>
+      <div class="intuition-grid"><article class="number-card reveal"><span>01</span><p>Give each token a learned write strength, read direction, and timescale. Important tokens can update durable memory; irrelevant tokens can be rapidly forgotten or barely written.</p></article>
+<article class="number-card reveal"><span>02</span><p>The discretization step Δ acts like a gate: a small step preserves the old state, while a larger step advances the continuous dynamics further and increases input influence.</p></article>
+<article class="number-card reveal"><span>03</span><p>Compute the selective recurrence with a parallel scan inside fused kernels, keeping expanded states in fast memory and materializing only compact inputs and outputs.</p></article></div>
+      <button class="complete-button" type="button" data-complete="intuition">Mark section complete</button>
+    </section>
+
+    <section class="content-section visual-section" id="visual" data-section="visual">
+      
+  <div class="section-head">
+    <p class="eyebrow">03 · Visual mechanism</p>
+    <h2>Selective state update</h2>
+    <p class="section-lede">Each token produces its own Δ, B, and C; these control how much memory changes, what is written, and what is read before the next token arrives.</p>
+  </div>
+      <div class="visual-lab reveal" data-visual>
+        <div class="pipeline" role="img" aria-label="Selective state update: four-stage mechanism"><div class="pipeline-node is-active" data-node="0"><span>1</span><strong>Input token</strong></div><div class="pipeline-arrow" aria-hidden="true">→</div>
+<div class="pipeline-node" data-node="1"><span>2</span><strong>Selective parameters</strong></div><div class="pipeline-arrow" aria-hidden="true">→</div>
+<div class="pipeline-node" data-node="2"><span>3</span><strong>Running state</strong></div><div class="pipeline-arrow" aria-hidden="true">→</div>
+<div class="pipeline-node" data-node="3"><span>4</span><strong>Output token</strong></div></div>
+        <div class="visual-steps"><button type="button" class="visual-step is-active" data-step="0"><span>1</span>Project the token into a content stream, a gate stream, and selective SSM parameters.</button>
+<button type="button" class="visual-step" data-step="1"><span>2</span>Use Δₜ to discretize the stable base dynamics A for this token.</button>
+<button type="button" class="visual-step" data-step="2"><span>3</span>Scan hₜ=Āₜhₜ₋₁+B̄ₜxₜ over the sequence.</button>
+<button type="button" class="visual-step" data-step="3"><span>4</span>Read with Cₜ, combine with a skip and gate, then project back to model width.</button></div>
+        <div class="visual-status" aria-live="polite"><span>Step 1</span><p>Project the token into a content stream, a gate stream, and selective SSM parameters.</p></div>
+      </div>
+      <button class="complete-button" type="button" data-complete="visual">Mark section complete</button>
+    </section>
+
+    <section class="content-section" id="math" data-section="math">
+      
+  <div class="section-head">
+    <p class="eyebrow">04 · The math</p>
+    <h2>Decode the equations, one block at a time</h2>
+    <p class="section-lede">Read the plain-English sentence first. Then match each symbol to its job.</p>
+  </div>
+      <div class="math-stack">
+      <article class="math-card reveal">
+        <div class="math-number">M1</div>
+        <div>
+          <h3>Selective continuous parameters</h3>
+          <div class="formula" role="math" aria-label="Selective continuous parameters">Bₜ=sB(xₜ); Cₜ=sC(xₜ); Δₜ=softplus(θΔ+sΔ(xₜ))</div>
+          <p>Learn token-dependent write, read, and positive timescale parameters from the current input.</p>
+          <details>
+            <summary>Decode every symbol</summary>
+            <ul class="symbol-list"><li>xₜ: token feature</li>
+<li>Bₜ: input-to-state direction</li>
+<li>Cₜ: state readout</li>
+<li>Δₜ: positive step size</li></ul>
+          </details>
+        </div>
+      </article>
+
+      <article class="math-card reveal">
+        <div class="math-number">M2</div>
+        <div>
+          <h3>Zero-order-hold discretization</h3>
+          <div class="formula" role="math" aria-label="Zero-order-hold discretization">Āₜ=exp(ΔₜA); B̄ₜ=(ΔₜA)⁻¹(exp(ΔₜA)−I)ΔₜBₜ</div>
+          <p>Convert the stable continuous dynamics into token-specific discrete retention and input injection operators.</p>
+          <details>
+            <summary>Decode every symbol</summary>
+            <ul class="symbol-list"><li>A: learned input-independent base dynamics</li>
+<li>exp: matrix exponential</li>
+<li>I: identity</li>
+<li>Āₜ,B̄ₜ: selective discrete operators</li></ul>
+          </details>
+        </div>
+      </article>
+
+      <article class="math-card reveal">
+        <div class="math-number">M3</div>
+        <div>
+          <h3>Selective recurrence</h3>
+          <div class="formula" role="math" aria-label="Selective recurrence">hₜ=Āₜhₜ₋₁+B̄ₜxₜ; yₜ=Cₜhₜ+Dxₜ</div>
+          <p>Update a fixed-size memory with token-specific dynamics, then read the relevant state components and add a direct skip.</p>
+          <details>
+            <summary>Decode every symbol</summary>
+            <ul class="symbol-list"><li>hₜ: recurrent state</li>
+<li>xₜ,yₜ: input and output</li>
+<li>D: learned skip coefficient</li>
+<li>t: sequence position</li></ul>
+          </details>
+        </div>
+      </article>
+
+      <article class="math-card reveal">
+        <div class="math-number">M4</div>
+        <div>
+          <h3>Associative selective scan pair</h3>
+          <div class="formula" role="math" aria-label="Associative selective scan pair">(A₂,b₂)⊗(A₁,b₁)=(A₂A₁,A₂b₁+b₂)</div>
+          <p>Even though A varies by token, each step remains affine and the same associative composition enables parallel prefix evaluation.</p>
+          <details>
+            <summary>Decode every symbol</summary>
+            <ul class="symbol-list"><li>Aₜ: token-specific retention</li>
+<li>bₜ: token-specific injected input</li>
+<li>⊗: chronological composition</li></ul>
+          </details>
+        </div>
+      </article></div>
+      <button class="complete-button" type="button" data-complete="math">Mark section complete</button>
+    </section>
+
+    <section class="content-section example-section" id="example" data-section="example">
+      
+  <div class="section-head">
+    <p class="eyebrow">05 · Worked example</p>
+    <h2>A scalar selective memory gate</h2>
+    <p class="section-lede">Use hₜ=aₜhₜ₋₁+(1−aₜ)xₜ. Start h₀=0; see distractor x₁=5 with a₁=0.99, then important x₂=8 with a₂=0.1.</p>
+  </div>
+      <ol class="worked-steps"><li>For the distractor, h₁=0.99×0+0.01×5=0.05, so very little is written.</li>
+<li>For the important token, h₂=0.1×0.05+0.9×8=7.205.</li>
+<li>The token-conditioned a values let identical recurrence structure treat content differently.</li></ol>
+      <div class="answer-box"><span>Answer</span><p>Selective dynamics nearly ignore the first token and strongly store the second; a fixed a could not make that content-dependent choice by itself.</p></div>
+      <button class="complete-button" type="button" data-complete="example">Mark section complete</button>
+    </section>
+
+    <section class="content-section split-section" id="implementation" data-section="implementation">
+      <div>
+  <div class="section-head">
+    <p class="eyebrow">06 · Build it</p>
+    <h2>What changes when theory meets code?</h2>
+    <p class="section-lede">These are the checks that keep a correct-looking implementation from becoming a slow or unstable one.</p>
+  </div></div>
+      <ul class="check-list"><li>Use stable negative A values, usually parameterized from log magnitudes, and softplus Δ so exponentials represent decay rather than uncontrolled growth.</li>
+<li>Fuse discretization, scan, and output projection; avoid writing the expanded [batch, length, inner_width, state_size] state tensor to HBM.</li>
+<li>The Mamba block includes an input projection, short depthwise causal convolution, activation, selective SSM, multiplicative gate, and output projection—not only the recurrence equation.</li>
+<li>For autoregressive decoding, retain one fixed-size SSM state plus the small convolution state per layer, updating both one token at a time.</li></ul>
+      <button class="complete-button" type="button" data-complete="implementation">Mark section complete</button>
+    </section>
+
+    <section class="content-section paper-section" id="paper" data-section="paper">
+      
+  <div class="section-head">
+    <p class="eyebrow">07 · Original paper</p>
+    <h2>Read the paper without getting lost</h2>
+    <p class="section-lede">Use three passes. You are not supposed to understand every appendix on the first read.</p>
+  </div>
+      <div class="reading-grid">
+        <article><span>PASS 1</span><h3>Before reading</h3><ul><li>Solve selective-copy and induction-head toy tasks conceptually.</li>
+<li>Review why a time-varying SSM has no single fixed convolution kernel.</li></ul></article>
+        <article><span>PASS 2</span><h3>While reading</h3><ul><li>Separate the selection mechanism from the hardware-aware scan.</li>
+<li>Trace dimensions through the full Mamba block, not just Algorithm 2.</li></ul></article>
+        <article><span>PASS 3</span><h3>After reading</h3><ul><li>Implement the scalar recurrence before a fused vector kernel.</li>
+<li>Compare inference cache growth for attention and Mamba.</li></ul></article>
+      </div>
+      <div class="paper-cta">
+        <div><p class="eyebrow">PRIMARY SOURCE</p><h3>Mamba</h3><p>Albert Gu and Tri Dao · 2023 · arXiv:2312.00752</p></div>
+        <div><a class="button button-primary" href="https://arxiv.org/abs/2312.00752" target="_blank" rel="noreferrer">Abstract ↗</a><a class="button button-secondary" href="https://arxiv.org/pdf/2312.00752" target="_blank" rel="noreferrer">PDF ↗</a></div>
+      </div>
+      <button class="complete-button" type="button" data-complete="paper">Mark section complete</button>
+    </section>
+
+    <section class="content-section recall-section" id="recall" data-section="recall">
+      
+  <div class="section-head">
+    <p class="eyebrow">08 · Remember</p>
+    <h2>The small set of ideas worth carrying forward</h2>
+    
+  </div>
+      <div class="memory-grid"><article><span>1</span><p>Mamba adds content selection to state-space memory.</p></article>
+<article><span>2</span><p>Δ controls when; B controls what to write; C controls what to read.</p></article>
+<article><span>3</span><p>No fixed convolution after selection—use a fused scan.</p></article></div>
+      <div class="pitfall-box"><h3>Common traps</h3><ul><li>Calling Mamba linear-time refers to scaling in sequence length, not zero dependence on state width or expansion factor.</li>
+<li>Selection is not ordinary sigmoid gating alone; it changes discretized state dynamics and input/output projections.</li>
+<li>A Python token loop obscures the training-time speed advantage; kernel fusion and memory layout are central to the architecture.</li></ul></div>
+      <button class="complete-button" type="button" data-complete="recall">Mark section complete</button>
+    </section>
+
+    <section class="content-section" id="interview" data-section="interview">
+      
+  <div class="section-head">
+    <p class="eyebrow">09 · Interview prep</p>
+    <h2>Questions that reveal real understanding</h2>
+    <p class="section-lede">Say your answer aloud before opening the explanation.</p>
+  </div>
+      <div class="interview-list">
+      <details class="interview-card">
+        <summary><span>Q1</span>What makes Mamba selective?</summary>
+        <p>B, C, and Δ are functions of the current input token. Consequently, write direction, read direction, and memory timescale change with content.</p>
+      </details>
+
+      <details class="interview-card">
+        <summary><span>Q2</span>Why can Mamba not use S4&#039;s single convolution kernel?</summary>
+        <p>Input-dependent parameters make the system time-varying. Its impulse response depends on the actual token sequence, so there is no input-independent kernel to precompute.</p>
+      </details>
+
+      <details class="interview-card">
+        <summary><span>Q3</span>Why is Mamba still efficient?</summary>
+        <p>The selective recurrence remains affine and scan-compatible. A fused kernel recomputes discretization on chip, parallelizes the scan, and avoids materializing large expanded states in HBM.</p>
+      </details></div>
+      <button class="complete-button" type="button" data-complete="interview">Mark section complete</button>
+    </section>
+
+    <section class="content-section quiz-section" id="quiz" data-section="quiz">
+      
+  <div class="section-head">
+    <p class="eyebrow">10 · Self-check</p>
+    <h2>Can you retrieve the core ideas?</h2>
+    <p class="section-lede">Retrieval beats rereading. Check each answer and explain why the alternatives fail.</p>
+  </div>
+      <div class="quiz-list">
+      <fieldset class="quiz-card" data-correct="0" data-explanation="Δ determines how far continuous dynamics advance at that token.">
+        <legend><span>1</span>Which Mamba parameter most directly controls token-dependent timescale?</legend>
+        <div class="quiz-options">
+          <label><input type="radio" name="quiz-0" value="0"><span>Δ</span></label>
+<label><input type="radio" name="quiz-0" value="1"><span>Vocabulary bias</span></label>
+<label><input type="radio" name="quiz-0" value="2"><span>Batch size</span></label>
+        </div>
+        <button class="button button-secondary check-answer" type="button">Check answer</button>
+        <p class="quiz-feedback" aria-live="polite"></p>
+      </fieldset>
+
+      <fieldset class="quiz-card" data-correct="0" data-explanation="A fixed convolution requires time-invariant dynamics.">
+        <legend><span>2</span>Why is the convolution shortcut unavailable?</legend>
+        <div class="quiz-options">
+          <label><input type="radio" name="quiz-1" value="0"><span>Parameters vary with the input</span></label>
+<label><input type="radio" name="quiz-1" value="1"><span>The state is always zero</span></label>
+<label><input type="radio" name="quiz-1" value="2"><span>Mamba uses no recurrence</span></label>
+        </div>
+        <button class="button button-secondary check-answer" type="button">Check answer</button>
+        <p class="quiz-feedback" aria-live="polite"></p>
+      </fieldset>
+
+      <fieldset class="quiz-card" data-correct="1" data-explanation="The recurrent state summarizes the prefix with memory independent of generated length.">
+        <legend><span>3</span>What is stored during one-token decoding?</legend>
+        <div class="quiz-options">
+          <label><input type="radio" name="quiz-2" value="0"><span>An n×n attention matrix</span></label>
+<label><input type="radio" name="quiz-2" value="1"><span>A fixed-size SSM state per layer</span></label>
+<label><input type="radio" name="quiz-2" value="2"><span>Every training gradient</span></label>
+        </div>
+        <button class="button button-secondary check-answer" type="button">Check answer</button>
+        <p class="quiz-feedback" aria-live="polite"></p>
+      </fieldset></div>
+      <div class="score-box" aria-live="polite"><span>Your score</span><strong id="quiz-score">0 / 3</strong></div>
+      <button class="complete-button" type="button" data-complete="quiz">Mark lesson complete</button>
+    </section>
+
+    <section class="finish-section">
+      <p class="eyebrow">END OF PAPER 10</p>
+      <h2>You now own the map. Revisit the math when you need the terrain.</h2>
+      <div class="finish-actions"><a class="button button-primary" href="#top">Review from top ↑</a><button class="button button-secondary" id="download-notes" type="button">Download memory notes</button></div>
+    </section>
+  </main>
+
+  <aside class="progress-dock" aria-label="Lesson completion">
+    <div><span>Lesson progress</span><strong id="completion-label">0%</strong></div>
+    <div class="completion-track"><span id="completion-bar"></span></div>
+  </aside>
+
+  <footer>
+    <div><span class="brand-mark">P/10</span><p>Independent educational notes. Read the original paper for authoritative details.</p></div>
+    <a href="https://arxiv.org/abs/2312.00752" target="_blank" rel="noreferrer">arXiv:2312.00752 ↗</a>
+  </footer>
+  <script>window.PAPER_META = {"slug":"mamba","shortTitle":"Mamba","memoryHooks":["Mamba adds content selection to state-space memory.","Δ controls when; B controls what to write; C controls what to read.","No fixed convolution after selection—use a fused scan."]};</script>
+  <script src="script.js"></script>
+</body>
+</html>

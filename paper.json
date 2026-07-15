@@ -1,0 +1,169 @@
+{
+  "order": 10,
+  "slug": "mamba",
+  "title": "Mamba: Linear-Time Sequence Modeling with Selective State Spaces",
+  "shortTitle": "Mamba",
+  "authors": "Albert Gu and Tri Dao",
+  "year": 2023,
+  "arxiv": "2312.00752",
+  "module": "State-Space Models",
+  "difficulty": "Advanced",
+  "minutes": 95,
+  "prerequisites": [
+    "Linear state-space models",
+    "S4/S5 discretization and scan",
+    "GPU memory hierarchy"
+  ],
+  "oneLine": "Mamba makes SSM dynamics input-dependent so the model can selectively remember or ignore tokens, then uses a fused hardware-aware scan to keep sequence cost linear.",
+  "problem": [
+    "Time-invariant SSMs compress every input with the same fixed dynamics, making content-based tasks such as copying a chosen token or ignoring distractors difficult.",
+    "Attention selects information based on content but has quadratic sequence interactions and a growing KV cache.",
+    "Input-dependent state parameters destroy the fixed convolution kernel used by S4, so a new efficient recurrent schedule is required."
+  ],
+  "intuition": [
+    "Give each token a learned write strength, read direction, and timescale. Important tokens can update durable memory; irrelevant tokens can be rapidly forgotten or barely written.",
+    "The discretization step Δ acts like a gate: a small step preserves the old state, while a larger step advances the continuous dynamics further and increases input influence.",
+    "Compute the selective recurrence with a parallel scan inside fused kernels, keeping expanded states in fast memory and materializing only compact inputs and outputs."
+  ],
+  "visual": {
+    "title": "Selective state update",
+    "caption": "Each token produces its own Δ, B, and C; these control how much memory changes, what is written, and what is read before the next token arrives.",
+    "steps": [
+      "Project the token into a content stream, a gate stream, and selective SSM parameters.",
+      "Use Δₜ to discretize the stable base dynamics A for this token.",
+      "Scan hₜ=Āₜhₜ₋₁+B̄ₜxₜ over the sequence.",
+      "Read with Cₜ, combine with a skip and gate, then project back to model width."
+    ]
+  },
+  "math": [
+    {
+      "name": "Selective continuous parameters",
+      "formula": "Bₜ=sB(xₜ); Cₜ=sC(xₜ); Δₜ=softplus(θΔ+sΔ(xₜ))",
+      "plainEnglish": "Learn token-dependent write, read, and positive timescale parameters from the current input.",
+      "variables": [
+        "xₜ: token feature",
+        "Bₜ: input-to-state direction",
+        "Cₜ: state readout",
+        "Δₜ: positive step size"
+      ]
+    },
+    {
+      "name": "Zero-order-hold discretization",
+      "formula": "Āₜ=exp(ΔₜA); B̄ₜ=(ΔₜA)⁻¹(exp(ΔₜA)−I)ΔₜBₜ",
+      "plainEnglish": "Convert the stable continuous dynamics into token-specific discrete retention and input injection operators.",
+      "variables": [
+        "A: learned input-independent base dynamics",
+        "exp: matrix exponential",
+        "I: identity",
+        "Āₜ,B̄ₜ: selective discrete operators"
+      ]
+    },
+    {
+      "name": "Selective recurrence",
+      "formula": "hₜ=Āₜhₜ₋₁+B̄ₜxₜ; yₜ=Cₜhₜ+Dxₜ",
+      "plainEnglish": "Update a fixed-size memory with token-specific dynamics, then read the relevant state components and add a direct skip.",
+      "variables": [
+        "hₜ: recurrent state",
+        "xₜ,yₜ: input and output",
+        "D: learned skip coefficient",
+        "t: sequence position"
+      ]
+    },
+    {
+      "name": "Associative selective scan pair",
+      "formula": "(A₂,b₂)⊗(A₁,b₁)=(A₂A₁,A₂b₁+b₂)",
+      "plainEnglish": "Even though A varies by token, each step remains affine and the same associative composition enables parallel prefix evaluation.",
+      "variables": [
+        "Aₜ: token-specific retention",
+        "bₜ: token-specific injected input",
+        "⊗: chronological composition"
+      ]
+    }
+  ],
+  "workedExample": {
+    "title": "A scalar selective memory gate",
+    "setup": "Use hₜ=aₜhₜ₋₁+(1−aₜ)xₜ. Start h₀=0; see distractor x₁=5 with a₁=0.99, then important x₂=8 with a₂=0.1.",
+    "steps": [
+      "For the distractor, h₁=0.99×0+0.01×5=0.05, so very little is written.",
+      "For the important token, h₂=0.1×0.05+0.9×8=7.205.",
+      "The token-conditioned a values let identical recurrence structure treat content differently."
+    ],
+    "answer": "Selective dynamics nearly ignore the first token and strongly store the second; a fixed a could not make that content-dependent choice by itself."
+  },
+  "implementation": [
+    "Use stable negative A values, usually parameterized from log magnitudes, and softplus Δ so exponentials represent decay rather than uncontrolled growth.",
+    "Fuse discretization, scan, and output projection; avoid writing the expanded [batch, length, inner_width, state_size] state tensor to HBM.",
+    "The Mamba block includes an input projection, short depthwise causal convolution, activation, selective SSM, multiplicative gate, and output projection—not only the recurrence equation.",
+    "For autoregressive decoding, retain one fixed-size SSM state plus the small convolution state per layer, updating both one token at a time."
+  ],
+  "readingGuide": {
+    "before": [
+      "Solve selective-copy and induction-head toy tasks conceptually.",
+      "Review why a time-varying SSM has no single fixed convolution kernel."
+    ],
+    "while": [
+      "Separate the selection mechanism from the hardware-aware scan.",
+      "Trace dimensions through the full Mamba block, not just Algorithm 2."
+    ],
+    "after": [
+      "Implement the scalar recurrence before a fused vector kernel.",
+      "Compare inference cache growth for attention and Mamba."
+    ]
+  },
+  "memoryHooks": [
+    "Mamba adds content selection to state-space memory.",
+    "Δ controls when; B controls what to write; C controls what to read.",
+    "No fixed convolution after selection—use a fused scan."
+  ],
+  "interview": [
+    {
+      "question": "What makes Mamba selective?",
+      "answer": "B, C, and Δ are functions of the current input token. Consequently, write direction, read direction, and memory timescale change with content."
+    },
+    {
+      "question": "Why can Mamba not use S4's single convolution kernel?",
+      "answer": "Input-dependent parameters make the system time-varying. Its impulse response depends on the actual token sequence, so there is no input-independent kernel to precompute."
+    },
+    {
+      "question": "Why is Mamba still efficient?",
+      "answer": "The selective recurrence remains affine and scan-compatible. A fused kernel recomputes discretization on chip, parallelizes the scan, and avoids materializing large expanded states in HBM."
+    }
+  ],
+  "pitfalls": [
+    "Calling Mamba linear-time refers to scaling in sequence length, not zero dependence on state width or expansion factor.",
+    "Selection is not ordinary sigmoid gating alone; it changes discretized state dynamics and input/output projections.",
+    "A Python token loop obscures the training-time speed advantage; kernel fusion and memory layout are central to the architecture."
+  ],
+  "quiz": [
+    {
+      "question": "Which Mamba parameter most directly controls token-dependent timescale?",
+      "choices": [
+        "Δ",
+        "Vocabulary bias",
+        "Batch size"
+      ],
+      "correct": 0,
+      "explanation": "Δ determines how far continuous dynamics advance at that token."
+    },
+    {
+      "question": "Why is the convolution shortcut unavailable?",
+      "choices": [
+        "Parameters vary with the input",
+        "The state is always zero",
+        "Mamba uses no recurrence"
+      ],
+      "correct": 0,
+      "explanation": "A fixed convolution requires time-invariant dynamics."
+    },
+    {
+      "question": "What is stored during one-token decoding?",
+      "choices": [
+        "An n×n attention matrix",
+        "A fixed-size SSM state per layer",
+        "Every training gradient"
+      ],
+      "correct": 1,
+      "explanation": "The recurrent state summarizes the prefix with memory independent of generated length."
+    }
+  ]
+}
